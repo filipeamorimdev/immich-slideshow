@@ -48,10 +48,11 @@
 
     // Stand-in for ha-form, which is only defined once loadCardHelpers() is used.
     // Like the real one, it keeps its inputs and only updates their values, and
-    // adds or removes fields when the schema changes.
+    // adds or removes fields when the schema changes. The fields of an expandable
+    // section are laid out with the rest, as the cards' sections share the card's data.
     class FakeForm extends HTMLElement {
       set schema(schema) {
-        this._schema = schema;
+        this._schema = schema.flatMap((field) => (field.type === 'expandable' ? field.schema : [field]));
         this._render();
       }
       set data(data) {
@@ -70,8 +71,15 @@
       _fill(label) {
         const control = label.querySelector('select, input');
         const field = this._schema.find((f) => f.name === label.dataset.name);
-        const value = this._data[field.name];
-        if (field.selector.select?.multiple) {
+        let value = this._data[field.name];
+        if (field.selector.ui_action) {
+          // Like Home Assistant's action picker: the default action, then the card's actions.
+          const actions = field.selector.ui_action.actions;
+          if (control.options.length !== actions.length + 1) {
+            control.replaceChildren(new Option('Default action', ''), ...actions.map((a) => new Option(a, a)));
+          }
+          value = value?.action;
+        } else if (field.selector.select?.multiple) {
           // Like Home Assistant: a chip for each chosen option, and a list of the rest to add.
           const options = field.selector.select.options;
           const chosen = value || [];
@@ -117,7 +125,7 @@
         const label = document.createElement('label');
         label.dataset.name = field.name;
         label.append(this.computeLabel(field));
-        const { select, number, boolean } = field.selector;
+        const { select, number, boolean, ui_action: uiAction } = field.selector;
         let control;
         if (select?.multiple) {
           const chips = document.createElement('span');
@@ -125,17 +133,18 @@
           label.append(chips, document.createElement('select'));
           return label;
         }
-        if (select) {
+        if (select || uiAction) {
           control = document.createElement('select');
         } else {
           control = document.createElement('input');
           control.type = number ? 'number' : boolean ? 'checkbox' : 'text';
         }
         // Like Home Assistant's text fields, text reports every keystroke.
-        const event = select || boolean || number ? 'change' : 'input';
+        const event = select || uiAction || boolean || number ? 'change' : 'input';
         control.addEventListener(event, () => {
           let next = control.value;
-          if (boolean) next = control.checked;
+          if (uiAction) next = next ? { action: next } : undefined;
+          else if (boolean) next = control.checked;
           else if (number) next = next === '' ? undefined : Number(next);
           this.dispatchEvent(new CustomEvent('value-changed', {
             detail: { value: { ...this._data, [field.name]: next } },
@@ -385,6 +394,9 @@
       },
     };
     window.__hass = hass;
+    // The actions the cards ask Home Assistant to run.
+    window.__actions = [];
+    document.addEventListener('hass-action', (e) => window.__actions.push(JSON.parse(JSON.stringify(e.detail))));
 
     if (params.get('box')) document.getElementById('box').className = 'fixed';
     if (params.get('spacer')) document.getElementById('spacer').hidden = false;
@@ -398,6 +410,7 @@
     for (const key of ['source', 'query', 'fit', 'title', 'server']) if (params.get(key)) config[key] = params.get(key);
     for (const key of ['interval', 'count']) if (params.get(key)) config[key] = Number(params.get(key));
     for (const key of ['shuffle', 'videos', 'show_date', 'show_place']) if (params.get(key)) config[key] = params.get(key) !== '0';
+    if (params.get('tap')) config.tap_action = { action: params.get('tap') };
     if (params.has('description')) config.description = params.get('description').split(',').filter(Boolean);
     card.setConfig(config);
     card.hass = hass;

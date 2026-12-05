@@ -103,6 +103,7 @@ It needs no setup. It shows Immich's "on this day" memories, most recent year fi
 | `fit` | `auto` | How photos fill the tile. See [Photo fit](#photo-fit). |
 | `description` | `[date, place]` | What to show under each photo, in order. See [Description](#description). |
 | `title` | none | A caption at the bottom of the tile. |
+| `tap_action` | full screen | What a tap does. See [Tap behavior](#tap-behavior). |
 | `server` | the first one | The Immich server, if you set up more than one. The editor shows this only when there's a choice. |
 
 ### Description
@@ -140,7 +141,7 @@ The tile decides again whenever it changes size, so a photo that fills a wide ti
 
 ### Full screen
 
-Tap a tile to see the current photo full screen, with its date and place. The slideshow pauses while it's open.
+Tap a tile to see the current photo full screen, with its date and place, unless its [tap behavior](#tap-behavior) says otherwise. The slideshow pauses while it's open.
 
 ![The current photo shown full screen](docs/fullscreen.png)
 
@@ -150,6 +151,17 @@ Tap a tile to see the current photo full screen, with its date and place. The sl
 | Zoom | Pinch, or double-tap | Scroll wheel, or double-click |
 | Move a zoomed photo | Drag | Drag |
 | Close | Swipe down, or the close button | Esc, or the close button |
+
+### Tap behavior
+
+Like Home Assistant's own cards, a tile can do something else when tapped. In the editor, it's **Tap behavior** under **Interactions**, where **Default action** opens the photo full screen. To show the slideshow without opening anything:
+
+```yaml
+tap_action:
+  action: none
+```
+
+`tap_action` also takes Home Assistant's `navigate`, `url`, `perform-action` and `assist` actions, with their usual options, such as `confirmation`.
 
 ## Entities
 

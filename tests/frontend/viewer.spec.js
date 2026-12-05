@@ -27,6 +27,32 @@ test('tapping the tile opens the current photo full screen', async ({ page }) =>
   await expect(page.locator(`${VIEWER} .icon-button[aria-label="Close"]`)).toBeFocused();
 });
 
+test('a tap does nothing when the card says so', async ({ page }) => {
+  await open(page, 'album=lisbon&shuffle=0&tap=none');
+  await expectShown(page, 'lisbon-0 preview');
+  const stage = page.locator(`${CARD} .stage`);
+  await expect(stage).toHaveJSProperty('inert', true);
+  const box = await stage.boundingBox();
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await page.keyboard.press('Tab');
+  await expect(stage).not.toBeFocused();
+  await page.waitForTimeout(200);
+  await expect(page.locator(VIEWER)).toHaveCount(0);
+  expect(await page.evaluate(() => window.__actions)).toEqual([]);
+});
+
+test("a tap runs another of Home Assistant's actions instead", async ({ page }) => {
+  await open(page, 'album=lisbon&shuffle=0&tap=navigate&title=Lisbon');
+  await expectShown(page, 'lisbon-0 preview');
+  const stage = page.locator(`${CARD} .stage`);
+  await expect(stage).toHaveAttribute('aria-label', 'Lisbon');
+  await stage.click();
+  await expect.poll(() => page.evaluate(() => window.__actions)).toEqual([
+    { config: { album: 'lisbon', title: 'Lisbon', shuffle: false, tap_action: { action: 'navigate' } }, action: 'tap' },
+  ]);
+  await expect(page.locator(VIEWER)).toHaveCount(0);
+});
+
 test('the slideshow pauses while it is open and resumes after', async ({ page }) => {
   await openViewer(page);
   const before = (await calls(page)).sign;

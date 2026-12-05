@@ -19,7 +19,7 @@ test.describe('slideshow editor', () => {
     await open(page, 'editor=1');
     await albumsListed(page);
     expect(await page.evaluate(() => window.__formLoads)).toBe(1);
-    expect(await fields(page)).toEqual(['source', 'album', 'interval', 'shuffle', 'videos', 'fit', 'description', 'title']);
+    expect(await fields(page)).toEqual(['source', 'album', 'interval', 'shuffle', 'videos', 'fit', 'description', 'title', 'tap_action']);
   });
 
   test('shows the defaults without writing them to the config', async ({ page }) => {
@@ -157,7 +157,7 @@ test.describe('slideshow editor', () => {
     await albumsListed(page);
     await select(page, 'source').selectOption('random');
     expect(await lastConfig(page)).toEqual({ album: 'lisbon', source: 'random' });
-    await expect.poll(() => fields(page)).toEqual(['source', 'interval', 'videos', 'fit', 'description', 'title']);
+    await expect.poll(() => fields(page)).toEqual(['source', 'interval', 'videos', 'fit', 'description', 'title', 'tap_action']);
     await expect(field(page, 'source')).toContainText('leaves out hidden, locked, archived and deleted photos');
     await expect.poll(() => shown(page)).toMatch(/^random\d-\d preview$/);
     await select(page, 'source').selectOption('album');
@@ -182,6 +182,19 @@ test.describe('slideshow editor', () => {
   test('says when no albums are found', async ({ page }) => {
     await open(page, 'editor=1&nosource=1');
     await expect(field(page, 'album')).toContainText('No albums found');
+  });
+
+  test('a tap opens the photo full screen until another action is chosen', async ({ page }) => {
+    await open(page, 'album=lisbon&editor=1');
+    await albumsListed(page);
+    await expect(select(page, 'tap_action')).toHaveValue('');
+    await expect(page.locator(`${CARD} .stage`)).toHaveAttribute('aria-label', 'Open full screen');
+    await select(page, 'tap_action').selectOption('none');
+    expect(await lastConfig(page)).toEqual({ album: 'lisbon', tap_action: { action: 'none' } });
+    await expect(page.locator(`${CARD} .stage`)).toHaveJSProperty('inert', true);
+    await select(page, 'tap_action').selectOption('');
+    expect(await lastConfig(page)).toEqual({ album: 'lisbon' });
+    await expect(page.locator(`${CARD} .stage`)).toHaveJSProperty('inert', false);
   });
 
   test('offers no server choice with one server', async ({ page }) => {
@@ -211,7 +224,7 @@ test.describe('slideshow editor', () => {
 test.describe('magic editor', () => {
   test('asks what to show and how many', async ({ page }) => {
     await open(page, 'card=magic&editor=1');
-    await expect.poll(() => fields(page)).toEqual(['query', 'count', 'interval', 'shuffle', 'videos', 'fit', 'description', 'title']);
+    await expect.poll(() => fields(page)).toEqual(['query', 'count', 'interval', 'shuffle', 'videos', 'fit', 'description', 'title', 'tap_action']);
     await expect(input(page, 'count')).toHaveValue('50');
     await expect(field(page, 'query')).toContainText('beach sunset');
   });
@@ -237,7 +250,7 @@ test.describe('magic editor', () => {
 test.describe('on this day editor', () => {
   test('needs no setup and plays in date order by default', async ({ page }) => {
     await open(page, 'card=on_this_day&editor=1');
-    await expect.poll(() => fields(page)).toEqual(['interval', 'shuffle', 'videos', 'fit', 'description', 'title']);
+    await expect.poll(() => fields(page)).toEqual(['interval', 'shuffle', 'videos', 'fit', 'description', 'title', 'tap_action']);
     await expect(input(page, 'shuffle')).not.toBeChecked();
     await input(page, 'shuffle').check();
     expect(await lastConfig(page)).toEqual({ shuffle: true });

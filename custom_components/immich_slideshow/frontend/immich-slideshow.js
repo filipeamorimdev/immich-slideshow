@@ -26,6 +26,9 @@ const IS_TYPING_MS = 800;
 // What the line under a photo can be made of, and what it's made of unless the card says otherwise.
 const IS_TAGS = ['date', 'year', 'place', 'country', 'city', 'people'];
 const IS_DEFAULT_TAGS = ['date', 'place'];
+// Home Assistant's actions a tap can run instead of opening the photo full screen.
+// More info and toggle are left out, as they need an entity and the cards have none.
+const IS_TAP_ACTIONS = ['navigate', 'url', 'perform-action', 'assist', 'none'];
 
 const IS_TRANSLATIONS = {
   en: {
@@ -86,6 +89,9 @@ const IS_TRANSLATIONS = {
     tag_people: 'People',
     editor_title: 'Caption',
     editor_title_hint: 'Leave empty for no caption',
+    editor_interactions: 'Interactions',
+    editor_interactions_hint: 'By default, a tap opens the photo full screen.',
+    editor_tap_action: 'Tap behavior',
   },
   pt: {
     choose_album: 'Escolha um álbum no editor do cartão.',
@@ -145,6 +151,9 @@ const IS_TRANSLATIONS = {
     tag_people: 'Pessoas',
     editor_title: 'Legenda',
     editor_title_hint: 'Deixe vazio para não mostrar legenda',
+    editor_interactions: 'Interações',
+    editor_interactions_hint: 'Por predefinição, tocar abre a foto em ecrã inteiro.',
+    editor_tap_action: 'Ao tocar',
   },
   es: {
     choose_album: 'Elige un álbum en el editor de la tarjeta.',
@@ -204,6 +213,9 @@ const IS_TRANSLATIONS = {
     tag_people: 'Personas',
     editor_title: 'Leyenda',
     editor_title_hint: 'Déjalo vacío para no mostrar leyenda',
+    editor_interactions: 'Interacciones',
+    editor_interactions_hint: 'Por defecto, al tocar se abre la foto a pantalla completa.',
+    editor_tap_action: 'Al tocar',
   },
   fr: {
     choose_album: "Choisissez un album dans l'éditeur de la carte.",
@@ -263,6 +275,9 @@ const IS_TRANSLATIONS = {
     tag_people: 'Personnes',
     editor_title: 'Légende',
     editor_title_hint: 'Laissez vide pour ne pas afficher de légende',
+    editor_interactions: 'Interactions',
+    editor_interactions_hint: 'Par défaut, un appui ouvre la photo en plein écran.',
+    editor_tap_action: "Action d'appui",
   },
   de: {
     choose_album: 'Wähle im Karteneditor ein Album aus.',
@@ -322,6 +337,9 @@ const IS_TRANSLATIONS = {
     tag_people: 'Personen',
     editor_title: 'Beschriftung',
     editor_title_hint: 'Leer lassen, um keine Beschriftung anzuzeigen',
+    editor_interactions: 'Interaktionen',
+    editor_interactions_hint: 'Standardmäßig öffnet ein Tippen das Foto im Vollbild.',
+    editor_tap_action: 'Tippverhalten',
   },
 };
 
@@ -1118,7 +1136,7 @@ class ImmichSlideshowCard extends HTMLElement {
     this._card = isEl('ha-card');
     this._stage = isEl('button', 'stage');
     this._stage.type = 'button';
-    this._stage.addEventListener('click', () => this._openViewer());
+    this._stage.addEventListener('click', () => this._onTap());
     this._caption = isEl('div', 'caption');
     this._titleEl = isEl('div', 'title');
     this._metaEl = isEl('div', 'meta');
@@ -1137,9 +1155,15 @@ class ImmichSlideshowCard extends HTMLElement {
 
   _renderChrome() {
     if (!this._config || !this._lang || !this._stage) return;
-    this._stage.setAttribute('aria-label', this._t('open_full'));
+    const title = String(this._config.title ?? '').trim();
+    const tap = this._tapAction();
+    // With nothing to do, the photo isn't a button: a tap and the keyboard pass it by.
+    this._stage.inert = tap === 'none';
+    const label = tap === 'fullscreen' ? this._t('open_full') : title;
+    if (label) this._stage.setAttribute('aria-label', label);
+    else this._stage.removeAttribute('aria-label');
     this._applyFitAll();
-    this._titleEl.textContent = String(this._config.title ?? '').trim();
+    this._titleEl.textContent = title;
     this._renderMeta(false);
     this._renderPlayButton();
     this._renderMessage();
@@ -1657,6 +1681,27 @@ class ImmichSlideshowCard extends HTMLElement {
     }, IS_FADE_MS + 100);
   }
 
+  // What a tap does. Like Home Assistant's own cards, `tap_action` takes one of its
+  // actions, such as `{ action: none }`. Without one, the photo opens full screen.
+  _tapAction() {
+    const action = this._config?.tap_action?.action;
+    return typeof action === 'string' && action ? action : 'fullscreen';
+  }
+
+  _onTap() {
+    const action = this._tapAction();
+    if (action === 'fullscreen') {
+      this._openViewer();
+    } else if (action !== 'none') {
+      // Home Assistant runs the action, asking first if the action says to.
+      this.dispatchEvent(new CustomEvent('hass-action', {
+        detail: { config: this._config, action: 'tap' },
+        bubbles: true,
+        composed: true,
+      }));
+    }
+  }
+
   _openViewer() {
     const current = this._current;
     if (!current) return;
@@ -1710,7 +1755,7 @@ async function isLoadForm() {
   return Boolean(customElements.get('ha-form'));
 }
 
-const IS_EDITOR_KEYS = ['server', 'source', 'album', 'query', 'count', 'interval', 'shuffle', 'videos', 'fit', 'title'];
+const IS_EDITOR_KEYS = ['server', 'source', 'album', 'query', 'count', 'interval', 'shuffle', 'videos', 'fit', 'title', 'tap_action'];
 
 class ImmichSlideshowCardEditor extends HTMLElement {
   static get kind() {
@@ -1788,7 +1833,7 @@ class ImmichSlideshowCardEditor extends HTMLElement {
     if (name === 'album') {
       return this._albumsLoaded && !this._albums.length ? this._t('editor_no_albums') : undefined;
     }
-    if (['source', 'query', 'count', 'interval', 'videos', 'fit', 'description', 'title'].includes(name)) return this._t(`editor_${name}_hint`);
+    if (['source', 'query', 'count', 'interval', 'videos', 'fit', 'description', 'title', 'interactions'].includes(name)) return this._t(`editor_${name}_hint`);
     return undefined;
   }
 
@@ -1846,6 +1891,14 @@ class ImmichSlideshowCardEditor extends HTMLElement {
       },
     });
     fields.push({ name: 'title', selector: { text: {} } });
+    // Laid out like Home Assistant's own cards. Its "Default action" opens the photo full screen.
+    fields.push({
+      name: 'interactions',
+      type: 'expandable',
+      flatten: true,
+      icon: 'mdi:gesture-tap',
+      schema: [{ name: 'tap_action', selector: { ui_action: { actions: IS_TAP_ACTIONS } } }],
+    });
     return fields;
   }
 

@@ -2,7 +2,7 @@
 // search, and photos from this day in earlier years. Photos and videos come through
 // the Immich Slideshow integration, so the cards never see or store an API key.
 
-const IS_VERSION = '0.6.0.2';
+const IS_VERSION = '0.7.0';
 const IS_DOMAIN = 'immich_slideshow';
 const IS_REPO = 'https://github.com/filipeamorimdev/immich-slideshow';
 const IS_DEFAULT_INTERVAL = 10;

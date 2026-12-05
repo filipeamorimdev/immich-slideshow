@@ -7,7 +7,7 @@ from datetime import timedelta
 DOMAIN = "immich_slideshow"
 
 # Keep in step with manifest.json and IS_VERSION in frontend/immich-slideshow.js.
-VERSION = "0.6.0.2"
+VERSION = "0.7.0"
 
 FRONTEND_PATH = f"/{DOMAIN}"
 CARD_URL = f"{FRONTEND_PATH}/immich-slideshow.js"

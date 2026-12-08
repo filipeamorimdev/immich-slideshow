@@ -303,7 +303,8 @@
     }
 
     let randomDraw = 0;
-    const SIZE = { thumbnail: 0.2, preview: 1, fullsize: 1.33 };
+    // A smaller preview, as on a screen larger than Immich's previews, with previewscale.
+    const SIZE = { thumbnail: 0.2, preview: Number(params.get('previewscale') || 1), fullsize: 1.33 };
 
     function fail(code, message) {
       const error = new Error(message);
@@ -364,6 +365,7 @@
         if (size === 'video') return { path: asset.startsWith('badclip-') ? '/dev/missing.webm' : `/dev/clip.webm?${asset}` };
         if (asset.endsWith('-broken')) return { path: BROKEN };
         if (size === 'preview' && params.get('nopreview')) return { path: BROKEN };
+        if (size === 'fullsize' && params.get('nofull')) return { path: BROKEN };
         if (size === 'thumbnail' && params.get('nothumb')) return { path: BROKEN };
         if (size === 'thumbnail' && params.get('slowthumb')) {
           await new Promise((r) => setTimeout(r, Number(params.get('slowthumb'))));
@@ -407,7 +409,7 @@
     card.id = 'card';
     const config = {};
     if (params.get('album')) config.album = params.get('legacy') ? `media-source://immich/abc|albums|${params.get('album')}` : params.get('album');
-    for (const key of ['source', 'query', 'fit', 'title', 'server']) if (params.get(key)) config[key] = params.get(key);
+    for (const key of ['source', 'query', 'fit', 'image_size', 'title', 'server']) if (params.get(key)) config[key] = params.get(key);
     for (const key of ['interval', 'count']) if (params.get(key)) config[key] = Number(params.get(key));
     for (const key of ['shuffle', 'videos', 'show_date', 'show_place']) if (params.get(key)) config[key] = params.get(key) !== '0';
     if (params.get('tap')) config.tap_action = { action: params.get('tap') };

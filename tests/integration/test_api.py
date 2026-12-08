@@ -50,6 +50,94 @@ async def test_the_key_never_follows_a_redirect(socket_enabled, aiohttp_server, 
     assert arrived == []
 
 
+def full_size_immich(*, refuse_original: bool = False, location: str = "original?") -> tuple[web.Application, list[tuple[str, str, str | None]]]:
+    """An Immich that keeps no full-size file of its own, and redirects as Immich does."""
+    arrived: list[tuple[str, str, str | None]] = []
+
+    async def answer(request: web.Request) -> web.Response:
+        path = request.path.removeprefix("/api")
+        arrived.append((path, request.query_string, request.headers.get("x-api-key")))
+        if path.endswith("/original"):
+            if refuse_original:
+                return web.json_response({"message": "Missing required permission: asset.download"}, status=403)
+            return web.Response(body=b"original", content_type="image/jpeg")
+        if request.query.get("size") == "fullsize":
+            return web.Response(status=302, headers={"Location": location})
+        return web.Response(body=request.query["size"].encode(), content_type="image/jpeg")
+
+    immich = web.Application()
+    immich.router.add_route("GET", "/{path:.*}", answer)
+    return immich, arrived
+
+
+async def test_a_full_size_photo_follows_immich_to_its_original(socket_enabled, aiohttp_server) -> None:
+    # Immich sends a JPEG on to its original, with a path relative to the request.
+    immich, arrived = full_size_immich()
+    server = await aiohttp_server(immich)
+    async with ClientSession() as session:
+        client = ImmichClient(session, str(server.make_url("")), API_KEY)
+        assert await client.async_image(uid(1), "fullsize") == (b"original", "image/jpeg")
+    assert arrived == [
+        (f"/assets/{uid(1)}/thumbnail", "size=fullsize", API_KEY),
+        (f"/assets/{uid(1)}/original", "", API_KEY),
+    ]
+
+
+async def test_a_full_size_photo_follows_immich_to_its_preview(socket_enabled, aiohttp_server) -> None:
+    # A photo browsers can't show, such as HEIC, while Immich makes no full-size copies.
+    immich, arrived = full_size_immich(location=f"/api/assets/{uid(1)}/thumbnail?size=preview")
+    server = await aiohttp_server(immich)
+    async with ClientSession() as session:
+        client = ImmichClient(session, str(server.make_url("")), API_KEY)
+        assert await client.async_image(uid(1), "fullsize") == (b"preview", "image/jpeg")
+    assert [path for path, _, _ in arrived] == [f"/assets/{uid(1)}/thumbnail"] * 2
+    assert arrived[1][1] == "size=preview"
+
+
+async def test_without_the_download_permission_the_preview_stands_in(socket_enabled, aiohttp_server, caplog: pytest.LogCaptureFixture) -> None:
+    immich, arrived = full_size_immich(refuse_original=True)
+    server = await aiohttp_server(immich)
+    async with ClientSession() as session:
+        client = ImmichClient(session, str(server.make_url("")), API_KEY)
+        assert await client.async_image(uid(1), "fullsize") == (b"preview", "image/jpeg")
+        assert await client.async_image(uid(2), "fullsize") == (b"preview", "image/jpeg")
+    assert [path.rsplit("/", 1)[-1] for path, _, _ in arrived] == ["thumbnail", "original", "thumbnail"] * 2
+    # Said once, not for every photo.
+    assert caplog.text.count("asset.download") == 1
+
+
+@pytest.mark.parametrize(
+    "location",
+    [
+        "http://elsewhere.example/api/assets/{id}/original",
+        "http://elsewhere.example/api/assets/{id}/thumbnail?size=preview",
+        "/auth/login",
+        "/api/assets/{id}/thumbnail?size=fullsize",
+    ],
+)
+async def test_a_full_size_photo_follows_no_other_redirect(socket_enabled, aiohttp_server, location: str) -> None:
+    immich, arrived = full_size_immich(location=location.format(id=uid(1)))
+    server = await aiohttp_server(immich)
+    async with ClientSession() as session:
+        client = ImmichClient(session, str(server.make_url("")), API_KEY)
+        with pytest.raises(ImmichRedirectError):
+            await client.async_image(uid(1), "fullsize")
+    assert len(arrived) == 1
+
+
+async def test_only_a_full_size_photo_follows_immich(socket_enabled, aiohttp_server) -> None:
+    async def answer(request: web.Request) -> web.Response:
+        return web.Response(status=302, headers={"Location": "original?"})
+
+    immich = web.Application()
+    immich.router.add_route("GET", "/{path:.*}", answer)
+    server = await aiohttp_server(immich)
+    async with ClientSession() as session:
+        client = ImmichClient(session, str(server.make_url("")), API_KEY)
+        with pytest.raises(ImmichRedirectError):
+            await client.async_image(uid(1), "preview")
+
+
 async def test_every_request_carries_the_key_and_only_reads(socket_enabled, aiohttp_server) -> None:
     arrived: list[tuple[str, str, str | None]] = []
     found = {"assets": {"items": [{"id": uid(1), "type": "IMAGE"}], "nextCursor": None}}

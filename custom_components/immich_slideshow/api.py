@@ -11,12 +11,17 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import date
+from http import HTTPStatus
+import logging
 import re
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
-from aiohttp import ClientError, ClientResponse, ClientSession, ClientTimeout
+from aiohttp import ClientError, ClientResponse, ClientSession, ClientTimeout, hdrs
 
 from .const import REQUIRED_PERMISSIONS
+
+_LOGGER = logging.getLogger(__name__)
 
 UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
 
@@ -26,8 +31,8 @@ TIMEOUT = ClientTimeout(total=30)
 IMAGE_TIMEOUT = ClientTimeout(total=None, sock_connect=10, sock_read=30)
 # The longest a photo read whole, for an image entity, may take.
 IMAGE_SECONDS = 60
-# Immich's preview and fullsize images are converted JPEGs or WebPs, far below this.
-# The cap keeps one request from passing on an unbounded file.
+# Immich's previews are converted JPEGs or WebPs, far below this. A full-size photo can
+# be the original file. The cap keeps one request from passing on an unbounded file.
 MAX_IMAGE_BYTES = 64 * 1024 * 1024
 IMAGE_CHUNK = 64 * 1024
 # What Immich sends for a thumbnail, a preview or a full image. Anything else is
@@ -136,6 +141,26 @@ class ImmichImage:
         return b"".join([chunk async for chunk in self.chunks])
 
 
+def _full_size_redirect(response: ClientResponse, base: str) -> str | None:
+    """Where Immich sends a full-size request it has no file of its own for, if it's one of its own.
+
+    Immich sends a photo browsers can show to its original, and anything else to its
+    preview. Nothing else is taken from the address: the request that follows is built here.
+    """
+    if response.status not in (301, 302, 303, 307, 308):
+        return None
+    location = urlsplit(response.headers.get(hdrs.LOCATION, ""))
+    own = urlsplit(base)
+    if (location.scheme or location.netloc) and (location.scheme, location.netloc) != (own.scheme, own.netloc):
+        return None
+    last = location.path.rsplit("/", 1)[-1]
+    if last == "original":
+        return "original"
+    if last == "thumbnail" and parse_qs(location.query).get("size") == ["preview"]:
+        return "preview"
+    return None
+
+
 def _length(response: ClientResponse) -> int | None:
     # A compressed answer is unpacked on the way in, so its length is no longer the photo's.
     if "Content-Encoding" in response.headers:
@@ -170,6 +195,7 @@ class ImmichClient:
         self._session = session
         self._base = f"{url.rstrip('/')}/api"
         self._headers = {"x-api-key": api_key, "Accept": "application/json"}
+        self._warned_download = False
 
     async def _check(self, response: ClientResponse) -> None:
         if response.status < 300:
@@ -342,18 +368,9 @@ class ImmichClient:
         """Open one size of a photo, to pass it on as it arrives."""
         if not UUID.match(asset_id):
             raise ImmichNotFoundError("Not a photo ID")
-        try:
-            response = await self._session.get(
-                f"{self._base}/assets/{asset_id}/thumbnail",
-                headers={**self._headers, "Accept": "image/*", "Accept-Encoding": "identity"},
-                params={"size": size},
-                timeout=IMAGE_TIMEOUT,
-                allow_redirects=False,
-            )
-        except TimeoutError as err:
-            raise ImmichTimeoutError("Immich took too long to answer") from err
-        except ClientError as err:
-            raise ImmichConnectionError(f"Couldn't reach Immich: {err}") from err
+        response = await self._get_image(f"/assets/{asset_id}/thumbnail", {"size": size})
+        if size == "fullsize":
+            response = await self._follow_full_size(asset_id, response)
         # Nothing below catches what the caller raises while it holds the photo,
         # so a browser that goes away is never mistaken for Immich failing.
         try:
@@ -367,6 +384,43 @@ class ImmichClient:
             yield ImmichImage(content_type, length, self._chunks(response))
         finally:
             response.close()
+
+    async def _get_image(self, path: str, params: dict[str, str] | None = None) -> ClientResponse:
+        try:
+            return await self._session.get(
+                f"{self._base}{path}",
+                headers={**self._headers, "Accept": "image/*", "Accept-Encoding": "identity"},
+                params=params,
+                timeout=IMAGE_TIMEOUT,
+                allow_redirects=False,
+            )
+        except TimeoutError as err:
+            raise ImmichTimeoutError("Immich took too long to answer") from err
+        except ClientError as err:
+            raise ImmichConnectionError(f"Couldn't reach Immich: {err}") from err
+
+    async def _follow_full_size(self, asset_id: str, response: ClientResponse) -> ClientResponse:
+        """Follow Immich's redirect for a full-size photo to its original or its preview.
+
+        A JPEG, for one, has no full-size file of its own: Immich sends it to the original,
+        which needs the asset.download permission. Without it, the preview stands in.
+        """
+        target = _full_size_redirect(response, self._base)
+        if target is None:
+            return response
+        response.close()
+        if target == "original":
+            original = await self._get_image(f"/assets/{asset_id}/original")
+            if original.status != HTTPStatus.FORBIDDEN:
+                return original
+            original.close()
+            if not self._warned_download:
+                self._warned_download = True
+                _LOGGER.warning(
+                    "Full-size photos need the API key to have the asset.download permission. "
+                    "Until it does, the cards show Immich's preview instead"
+                )
+        return await self._get_image(f"/assets/{asset_id}/thumbnail", {"size": "preview"})
 
     async def _chunks(self, response: ClientResponse) -> AsyncIterator[bytes]:
         size = 0

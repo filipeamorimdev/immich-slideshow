@@ -19,6 +19,7 @@ The images on this page use generated landscapes.
 - Home Assistant 2025.6 or later. Tested on 2025.6 and 2026.10. The integration's logo shows from 2026.3.
 - Immich 3.2 or later. Tested on 3.3.6.
 - An Immich API key with these permissions: `album.read`, `asset.read`, `asset.view` and `memory.read`. Create it in Immich under **Account settings > API keys**. The integration only reads from Immich.
+- For full-size photos, `asset.download` as well. See [Photo size](#photo-size).
 - For the statistics, any of these as well: `server.about`, `server.storage`, `server.statistics`, `server.versionCheck`, `queue.read`, `asset.statistics`, `album.statistics`, `memory.statistics`, `person.read`, `tag.read`, `duplicate.read`, `stack.read`, `user.read` and `sharedLink.read`. Statistics the key can't read are left out. `server.statistics` and `queue.read` also need the key of an Immich admin.
 
 ## Install
@@ -101,6 +102,7 @@ It needs no setup. It shows Immich's "on this day" memories, most recent year fi
 | `shuffle` | `true`, or `false` for On This Day | Show photos in random order. |
 | `videos` | `false` | Include videos. See [Behavior](#behavior). |
 | `fit` | `auto` | How photos fill the tile. See [Photo fit](#photo-fit). |
+| `image_size` | `preview` | Which size of each photo the tile loads. See [Photo size](#photo-size). |
 | `description` | `[date, place]` | What to show under each photo, in order. See [Description](#description). |
 | `title` | none | A caption at the bottom of the tile. |
 | `tap_action` | full screen | What a tap does. See [Tap behavior](#tap-behavior). |
@@ -138,6 +140,22 @@ When a photo is shown whole, the space around it is filled with a blurred, darke
 | `contain` | **Show the whole photo** | Always shows the whole photo. |
 
 The tile decides again whenever it changes size, so a photo that fills a wide tile can be shown whole in a tall one.
+
+### Photo size
+
+By default, the tile loads Immich's preview of each photo. Immich makes previews 1440 pixels on their short side, which is sharp on a 1080p screen but soft on a larger one, such as a 1440p or 4K screen or a high-resolution tablet.
+
+| Option | In the editor | What it does |
+| --- | --- | --- |
+| `preview` | **Preview** | Always loads the preview. The lightest on the network and on the device. |
+| `auto` | **Match the screen** | Loads the full photo only when the preview would be drawn larger than it is, counting the screen's own pixels. On a phone it loads the preview, and on a 4K screen the full photo. |
+| `fullsize` | **Full size** | Always loads the full photo. |
+
+A full photo can be a much larger file, often several megabytes, loaded every few seconds. An older tablet can struggle with that, so try **Match the screen** first.
+
+For a JPEG, Immich's full-size image is the original file, which needs the API key to have the `asset.download` permission. Without it, the cards show the preview instead, and Home Assistant's log says so once. For a photo browsers can't show, such as HEIC, the full photo is the copy Immich makes when **Administration > Settings > Image Settings > Full-size image** is on. When it's off, Immich sends the preview instead.
+
+You can also make Immich's previews larger, under **Administration > Settings > Image Settings > Preview**. Then run the **Generate Thumbnails** job with **All**, so it makes the existing previews again.
 
 ### Full screen
 
@@ -212,7 +230,7 @@ Both have the photo's date and place as attributes, and need only the permission
 ## Behavior
 
 - **Videos:** left out unless you turn on `videos`. A video shows as a still first, then plays once to the end, without sound, and stays for at least the photo interval. If the browser can't play it, or it stops loading for 15 seconds, the still stays and the slideshow moves on. Home Assistant's log then says why, with the browser it happened in: `format` (the browser can't play that kind of video, such as HEVC), `decode`, `network`, `stalled`, `refused` or `link`. Each reason is a warning once an hour for each browser. Full screen, a video has a button to turn its sound on. Videos are streamed through Home Assistant. The photo entities show photos only.
-- **Image size:** the tile loads Immich's `preview` size, so it doesn't pull full-resolution files every few seconds. If a preview can't be loaded, it uses the full image. The blurred background uses the much smaller thumbnail, and only loads for photos shown whole.
+- **Image size:** the tile loads Immich's `preview` size unless `image_size` says otherwise, so it doesn't pull full-resolution files every few seconds. If one size can't be loaded, it uses the other. The blurred background uses the much smaller thumbnail, and only loads for photos shown whole. Full screen always loads the full photo.
 - **Broken photos:** a photo that won't load is skipped.
 - **Pausing:** the slideshow stops, and stops loading images, while the tile is off screen or the browser tab is hidden.
 - **Reduced motion:** if your device asks for reduced motion, the tile shows one photo and stays still, with a play button to start and pause the slideshow.

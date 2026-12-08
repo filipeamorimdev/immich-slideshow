@@ -19,7 +19,7 @@ test.describe('slideshow editor', () => {
     await open(page, 'editor=1');
     await albumsListed(page);
     expect(await page.evaluate(() => window.__formLoads)).toBe(1);
-    expect(await fields(page)).toEqual(['source', 'album', 'interval', 'shuffle', 'videos', 'fit', 'description', 'title', 'tap_action']);
+    expect(await fields(page)).toEqual(['source', 'album', 'interval', 'shuffle', 'videos', 'fit', 'image_size', 'description', 'title', 'tap_action']);
   });
 
   test('shows the defaults without writing them to the config', async ({ page }) => {
@@ -139,6 +139,17 @@ test.describe('slideshow editor', () => {
     expect(await lastConfig(page)).toEqual({ album: 'lisbon', fit: 'cover' });
   });
 
+  test('offers the three photo sizes, and saves full size', async ({ page }) => {
+    await open(page, 'album=lisbon&editor=1');
+    await expect(select(page, 'image_size')).toHaveValue('preview');
+    await expect(select(page, 'image_size').locator('option')).toHaveText(['', 'Preview', 'Match the screen', 'Full size']);
+    await expect(field(page, 'image_size')).toContainText('Match the screen loads the full photo');
+    await select(page, 'image_size').selectOption('fullsize');
+    expect(await lastConfig(page)).toEqual({ album: 'lisbon', image_size: 'fullsize' });
+    await select(page, 'image_size').selectOption('preview');
+    expect(await lastConfig(page)).toEqual({ album: 'lisbon' });
+  });
+
   test('changing options keeps the album and does not reload it', async ({ page }) => {
     await open(page, 'album=lisbon&shuffle=0&interval=3&editor=1');
     await expectShown(page, 'lisbon-0 preview');
@@ -157,7 +168,7 @@ test.describe('slideshow editor', () => {
     await albumsListed(page);
     await select(page, 'source').selectOption('random');
     expect(await lastConfig(page)).toEqual({ album: 'lisbon', source: 'random' });
-    await expect.poll(() => fields(page)).toEqual(['source', 'interval', 'videos', 'fit', 'description', 'title', 'tap_action']);
+    await expect.poll(() => fields(page)).toEqual(['source', 'interval', 'videos', 'fit', 'image_size', 'description', 'title', 'tap_action']);
     await expect(field(page, 'source')).toContainText('leaves out hidden, locked, archived and deleted photos');
     await expect.poll(() => shown(page)).toMatch(/^random\d-\d preview$/);
     await select(page, 'source').selectOption('album');
@@ -224,7 +235,7 @@ test.describe('slideshow editor', () => {
 test.describe('magic editor', () => {
   test('asks what to show and how many', async ({ page }) => {
     await open(page, 'card=magic&editor=1');
-    await expect.poll(() => fields(page)).toEqual(['query', 'count', 'interval', 'shuffle', 'videos', 'fit', 'description', 'title', 'tap_action']);
+    await expect.poll(() => fields(page)).toEqual(['query', 'count', 'interval', 'shuffle', 'videos', 'fit', 'image_size', 'description', 'title', 'tap_action']);
     await expect(input(page, 'count')).toHaveValue('50');
     await expect(field(page, 'query')).toContainText('beach sunset');
   });
@@ -250,7 +261,7 @@ test.describe('magic editor', () => {
 test.describe('on this day editor', () => {
   test('needs no setup and plays in date order by default', async ({ page }) => {
     await open(page, 'card=on_this_day&editor=1');
-    await expect.poll(() => fields(page)).toEqual(['interval', 'shuffle', 'videos', 'fit', 'description', 'title', 'tap_action']);
+    await expect.poll(() => fields(page)).toEqual(['interval', 'shuffle', 'videos', 'fit', 'image_size', 'description', 'title', 'tap_action']);
     await expect(input(page, 'shuffle')).not.toBeChecked();
     await input(page, 'shuffle').check();
     expect(await lastConfig(page)).toEqual({ shuffle: true });

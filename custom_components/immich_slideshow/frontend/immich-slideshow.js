@@ -18,6 +18,10 @@ const IS_FADE_MS = 1000;
 const IS_STALL_MS = 15 * 1000;
 // The automatic fit fills the tile unless that would crop more than this share of the photo.
 const IS_MAX_CROP = 0.3;
+// Which of Immich's sizes the tile loads. Match the screen loads the full photo when the
+// preview would be drawn more than this much larger than it is, which looks soft.
+const IS_IMAGE_SIZES = ['preview', 'auto', 'fullsize'];
+const IS_MAX_ENLARGE = 1.1;
 const IS_MAX_ZOOM = 5;
 const IS_SEARCH_COUNT = 50;
 const IS_SEARCH_MAX = 250;
@@ -79,6 +83,11 @@ const IS_TRANSLATIONS = {
     editor_fit_hint: 'Automatic fills the tile, unless that would cut off too much of the photo.',
     editor_fit_cover: 'Fill the tile',
     editor_fit_contain: 'Show the whole photo',
+    editor_image_size: 'Photo size',
+    editor_image_size_hint: 'Match the screen loads the full photo only where the preview would look soft. Full-size photos are much larger files.',
+    editor_image_size_preview: 'Preview',
+    editor_image_size_auto: 'Match the screen',
+    editor_image_size_fullsize: 'Full size',
     editor_description: 'Description',
     editor_description_hint: 'What to show under each photo, in this order. Remove everything to show nothing.',
     tag_date: 'Date',
@@ -141,6 +150,11 @@ const IS_TRANSLATIONS = {
     editor_fit_hint: 'O modo automático preenche o cartão, exceto se isso cortar demasiado da foto.',
     editor_fit_cover: 'Preencher o cartão',
     editor_fit_contain: 'Mostrar a foto inteira',
+    editor_image_size: 'Tamanho da foto',
+    editor_image_size_hint: 'Ajustar ao ecrã só carrega a foto completa quando a pré-visualização ficaria desfocada. As fotos completas são ficheiros muito maiores.',
+    editor_image_size_preview: 'Pré-visualização',
+    editor_image_size_auto: 'Ajustar ao ecrã',
+    editor_image_size_fullsize: 'Tamanho completo',
     editor_description: 'Descrição',
     editor_description_hint: 'O que mostrar por baixo de cada foto, por esta ordem. Remova tudo para não mostrar nada.',
     tag_date: 'Data',
@@ -203,6 +217,11 @@ const IS_TRANSLATIONS = {
     editor_fit_hint: 'El modo automático llena la tarjeta, salvo que eso recorte demasiado la foto.',
     editor_fit_cover: 'Llenar la tarjeta',
     editor_fit_contain: 'Mostrar la foto completa',
+    editor_image_size: 'Tamaño de la foto',
+    editor_image_size_hint: 'Según la pantalla carga la foto completa solo cuando la vista previa se vería borrosa. Las fotos completas son archivos mucho más grandes.',
+    editor_image_size_preview: 'Vista previa',
+    editor_image_size_auto: 'Según la pantalla',
+    editor_image_size_fullsize: 'Tamaño completo',
     editor_description: 'Descripción',
     editor_description_hint: 'Qué mostrar debajo de cada foto, en este orden. Quítalo todo para no mostrar nada.',
     tag_date: 'Fecha',
@@ -265,6 +284,11 @@ const IS_TRANSLATIONS = {
     editor_fit_hint: 'Le mode automatique remplit la carte, sauf si cela coupe trop la photo.',
     editor_fit_cover: 'Remplir la carte',
     editor_fit_contain: 'Afficher toute la photo',
+    editor_image_size: 'Taille de la photo',
+    editor_image_size_hint: "Selon l'écran ne charge la photo complète que lorsque l'aperçu serait flou. Les photos complètes sont des fichiers bien plus lourds.",
+    editor_image_size_preview: 'Aperçu',
+    editor_image_size_auto: "Selon l'écran",
+    editor_image_size_fullsize: 'Taille complète',
     editor_description: 'Description',
     editor_description_hint: "Ce qui s'affiche sous chaque photo, dans cet ordre. Retirez tout pour ne rien afficher.",
     tag_date: 'Date',
@@ -327,6 +351,11 @@ const IS_TRANSLATIONS = {
     editor_fit_hint: 'Automatisch füllt die Karte, außer wenn dabei zu viel vom Foto abgeschnitten würde.',
     editor_fit_cover: 'Karte ausfüllen',
     editor_fit_contain: 'Ganzes Foto anzeigen',
+    editor_image_size: 'Fotogröße',
+    editor_image_size_hint: 'Passend zum Bildschirm lädt das ganze Foto nur, wenn die Vorschau unscharf wirken würde. Fotos in voller Größe sind viel größere Dateien.',
+    editor_image_size_preview: 'Vorschau',
+    editor_image_size_auto: 'Passend zum Bildschirm',
+    editor_image_size_fullsize: 'Volle Größe',
     editor_description: 'Beschreibung',
     editor_description_hint: 'Was unter jedem Foto steht, in dieser Reihenfolge. Alles entfernen, um nichts anzuzeigen.',
     tag_date: 'Datum',
@@ -1560,13 +1589,41 @@ class ImmichSlideshowCard extends HTMLElement {
     return `/api/${IS_DOMAIN}/${this._server}/${item.id}/${size}`;
   }
 
-  // The tile uses Immich's preview size, which is far smaller than the full image.
+  _imageSize() {
+    return IS_IMAGE_SIZES.includes(this._config.image_size) ? this._config.image_size : 'preview';
+  }
+
+  // The tile uses Immich's preview size, which is far smaller than the full image, unless
+  // the card asks for the full image: always, or where the preview would look soft.
+  // Either size stands in for the other when it doesn't load.
   async _loadPhoto(item) {
+    const size = this._imageSize();
+    const [first, second] = size === 'fullsize' ? ['fullsize', 'preview'] : ['preview', 'fullsize'];
+    let image;
     try {
-      return await this._loadImage(item, 'preview');
+      image = await this._loadImage(item, first);
     } catch (_err) {
-      return this._loadImage(item, 'fullsize');
+      return this._loadImage(item, second);
     }
+    if (size !== 'auto' || !this._enlarges(image)) return image;
+    try {
+      const full = await this._loadImage(item, 'fullsize');
+      // Immich has nothing larger than the preview of a small photo.
+      return full.naturalWidth > image.naturalWidth ? full : image;
+    } catch (_err) {
+      return image;
+    }
+  }
+
+  // Whether the tile would draw a photo larger than it is, in the screen's own pixels.
+  _enlarges(image) {
+    const { clientWidth: width, clientHeight: height } = this._stage;
+    if (!width || !height || !image.naturalWidth || !image.naturalHeight) return false;
+    const pixels = window.devicePixelRatio || 1;
+    const across = (width * pixels) / image.naturalWidth;
+    const down = (height * pixels) / image.naturalHeight;
+    const scale = this._showWhole(image) ? Math.min(across, down) : Math.max(across, down);
+    return scale > IS_MAX_ENLARGE;
   }
 
   async _loadImage(item, size) {
@@ -1755,7 +1812,7 @@ async function isLoadForm() {
   return Boolean(customElements.get('ha-form'));
 }
 
-const IS_EDITOR_KEYS = ['server', 'source', 'album', 'query', 'count', 'interval', 'shuffle', 'videos', 'fit', 'title', 'tap_action'];
+const IS_EDITOR_KEYS = ['server', 'source', 'album', 'query', 'count', 'interval', 'shuffle', 'videos', 'fit', 'image_size', 'title', 'tap_action'];
 
 class ImmichSlideshowCardEditor extends HTMLElement {
   static get kind() {
@@ -1792,6 +1849,7 @@ class ImmichSlideshowCardEditor extends HTMLElement {
       shuffle: IS_KINDS[this.constructor.kind].shuffle,
       videos: false,
       fit: 'auto',
+      image_size: 'preview',
     };
   }
 
@@ -1833,7 +1891,7 @@ class ImmichSlideshowCardEditor extends HTMLElement {
     if (name === 'album') {
       return this._albumsLoaded && !this._albums.length ? this._t('editor_no_albums') : undefined;
     }
-    if (['source', 'query', 'count', 'interval', 'videos', 'fit', 'description', 'title', 'interactions'].includes(name)) return this._t(`editor_${name}_hint`);
+    if (['source', 'query', 'count', 'interval', 'videos', 'fit', 'image_size', 'description', 'title', 'interactions'].includes(name)) return this._t(`editor_${name}_hint`);
     return undefined;
   }
 
@@ -1878,6 +1936,9 @@ class ImmichSlideshowCardEditor extends HTMLElement {
       { value: 'cover', label: this._t('editor_fit_cover') },
       { value: 'contain', label: this._t('editor_fit_contain') },
     ]));
+    fields.push(this._select('image_size', IS_IMAGE_SIZES.map((size) => (
+      { value: size, label: this._t(`editor_image_size_${size}`) }
+    ))));
     // Chips that can be added, removed and dragged into another order.
     fields.push({
       name: 'description',

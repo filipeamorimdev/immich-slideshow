@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import AsyncGenerator, Iterable
 from typing import Any
 from urllib.parse import parse_qs
 
@@ -266,6 +266,19 @@ def _of_type(assets: list[dict[str, Any]], rules: dict[str, Any]) -> list[dict[s
 @pytest.fixture(autouse=True)
 def auto_enable_custom_integrations(enable_custom_integrations: None) -> None:
     """Load the integration from custom_components."""
+
+
+@pytest.fixture
+async def hass(hass: HomeAssistant) -> AsyncGenerator[HomeAssistant]:
+    """Home Assistant, which finishes what setting up started before it stops.
+
+    Once the frontend is set up, Home Assistant starts its web server in the
+    background and then schedules a save of its settings. If that only happens
+    while Home Assistant is stopping, after its last write, the save's timer is
+    left behind and fails the test.
+    """
+    yield hass
+    await hass.async_block_till_done()
 
 
 @pytest.fixture
